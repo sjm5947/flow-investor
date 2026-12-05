@@ -48,40 +48,41 @@ def _last_business_dates():
     return start.strftime("%Y%m%d"), end.strftime("%Y%m%d")
 
 def get_kr_sector_flows():
-    try:
-        from pykrx import stock
-        start, end = _last_business_dates()
-        frames = []
-        for sector, tickers in KR_SECTORS.items():
-            totals = {"섹터": sector, "외국인": 0, "기관합계": 0, "개인": 0}
-            valid = 0
-            for ticker in sorted(set(tickers)):
-                try:
-                    df = stock.get_market_trading_value_by_date(start, end, ticker)
-                    if df is None or df.empty:
-                        continue
-                    df = df.loc[(df != 0).any(axis=1)]
-                    if df.empty:
-                        continue
-                    row = df.iloc[-1]
-                    cols = list(df.columns)
-                    def pick(keys):
-                        for key in keys:
-                            for col in cols:
-                                if key in str(col):
-                                    return int(row[col])
-                        return 0
-                    totals["외국인"] += pick(["외국인"])
-                    totals["기관합계"] += pick(["기관합계", "기관"])
-                    totals["개인"] += pick(["개인"])
-                    valid += 1
-                except Exception:
-                    continue
-            if valid:
-                frames.append(totals)
-        return pd.DataFrame(frames)
-    except Exception:
-        return pd.DataFrame()
+    import requests
+    from io import StringIO
+    from concurrent.futures import ThreadPoolExecutor
+    def fetch(ticker):
+        try:
+            r = requests.get('https://finance.naver.com/item/frgn.naver', params={'code':ticker,'page':1}, headers={'User-Agent':'Mozilla/5.0'}, timeout=10)
+            r.raise_for_status()
+            for t in pd.read_html(StringIO(r.content.decode('euc-kr', errors='replace'))):
+                if t.shape[1] != 9: continue
+                t.columns=['date','close','change','pct','volume','institution','foreign','holding','ratio']
+                t['date']=pd.to_datetime(t['date'],format='%Y.%m.%d',errors='coerce')
+                for c in ['close','institution','foreign']:
+                    t[c]=pd.to_numeric(t[c].astype(str).str.replace(',','',regex=False),errors='coerce')
+                t=t.dropna(subset=['date','close','institution','foreign']).drop_duplicates('date').sort_values('date')
+                if not t.empty: return ticker,t,None
+            raise ValueError('수급 표 없음')
+        except Exception as e: return ticker,None,str(e)
+    tickers=sorted({t for ts in KR_SECTORS.values() for t in ts})
+    with ThreadPoolExecutor(max_workers=3) as pool: results=list(pool.map(fetch,tickers))
+    data={k:t for k,t,e in results if t is not None}
+    errors={k:e for k,t,e in results if e}
+    rows=[]
+    if data:
+        day=max(t.date.max() for t in data.values())
+        for sector,ts in KR_SECTORS.items():
+            ts=set(ts); valid=[data[k].set_index('date') for k in ts if k in data and day in set(data[k].date)]
+            if not valid: continue
+            row={'섹터':sector,'기준일':str(day.date()),'조회 종목':f'{len(valid)}/{len(ts)}'}
+            for label,col in [('외국인','foreign'),('기관합계','institution')]:
+                row[label]=sum(t.loc[day,col]*t.loc[day,'close'] for t in valid)/1e8
+                common=set.intersection(*(set(t.index) for t in valid))
+                dates=sorted(d for d in common if d<=day)[-5:]
+                row[label+' 5일']=sum((t.loc[dates,col]*t.loc[dates,'close']).sum() for t in valid)/1e8 if len(dates)==5 else None
+            rows.append(row)
+    out=pd.DataFrame(rows); out.attrs['errors']=errors; return out
 
 def get_kr_market_flow():
     return get_kr_sector_flows()

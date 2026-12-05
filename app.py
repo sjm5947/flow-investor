@@ -35,30 +35,32 @@ with st.sidebar:
     section = st.radio("메뉴", ["시장 자금 흐름", "관심 종목 분석", "성장주 발굴", "데이터 상태"])
     st.divider()
     st.caption("무료 데이터 기반 MVP · 실시간/체결 데이터 아님")
-    st.caption("한국 수급: KRX 종목별 투자자 순매수 합산")
+    st.caption("한국 수급: 네이버 순매매량 기반 추정액")
     st.caption("미국 수급: 섹터 ETF 가격·거래량 대리지표")
 
 if section == "시장 자금 흐름":
     st.header("시장 자금 흐름")
     if market == "한국":
-        st.info("한국 섹터 수급은 시작용 대표 종목 바스켓을 합산합니다. 시장 전체 섹터 구성 종목을 완전하게 대표하지는 않습니다.")
-        flow = get_kr_sector_flows()
-        if flow is None or flow.empty:
-            st.warning("KRX 수급 데이터를 가져오지 못했습니다. 네트워크/거래일/데이터 제공처 상태를 확인하세요.")
+        st.info("네이버 증권의 실제 외국인·기관 순매매 수량 × 당일 종가로 추정한 순매수 금액입니다. 실제 체결 금액과 다르며 대표 종목만 포함합니다.")
+        @st.cache_data(ttl=900)
+        def load_kr():
+            return get_kr_sector_flows()
+        if st.button("한국 수급 새로고침"):
+            load_kr.clear()
+        flow=load_kr()
+        if flow.empty:
+            st.error("한국 수급 조회 실패")
         else:
-            col1, col2, col3 = st.columns(3)
-            col1.metric("외국인 순매수 합계", f"{flow['외국인'].sum()/1e8:,.0f} 억원")
-            col2.metric("기관 순매수 합계", f"{flow['기관합계'].sum()/1e8:,.0f} 억원")
-            col3.metric("개인 순매수 합계", f"{flow['개인'].sum()/1e8:,.0f} 억원")
-            investor = st.selectbox("투자자", ["외국인", "기관합계", "개인"])
-            plot = flow.sort_values(investor)
-            fig = px.bar(plot, x=investor, y="섹터", orientation="h", color=investor,
-                         color_continuous_scale="RdYlGn", title=f"한국 섹터별 {investor} 순매수")
-            st.plotly_chart(fig, use_container_width=True)
-            st.dataframe(flow.style.format({c:"{:,.0f}" for c in ["외국인","기관합계","개인"]}), use_container_width=True)
-            st.markdown("#### AI 해석")
-            st.write(flow_interpretation(flow, investor))
-            st.caption("단위: 원. 섹터 바스켓 구성 종목의 투자자별 순매수 합계. 구성 종목 중복·누락 가능.")
+            investor=st.selectbox("투자자",["외국인","기관합계"])
+            period=st.selectbox("기간",["1일","5일"])
+            col=investor if period=="1일" else investor+" 5일"
+            plot=flow.dropna(subset=[col]).sort_values(col)
+            st.plotly_chart(px.bar(plot,x=col,y="섹터",orientation="h",color=col,color_continuous_scale="RdYlGn",title="추정 순매수 (억원)"),width="stretch")
+            st.dataframe(flow,width="stretch",hide_index=True)
+            st.caption("금액 단위: 억원 (추정). 조회 종목 수가 부족하면 부분 합계입니다. 개인 수급은 제공하지 않습니다.")
+        if flow.attrs.get('errors'):
+            with st.expander("조회 실패 종목 및 원인"):
+                st.write(flow.attrs['errors'])
     else:
         st.info("미국 시장은 한국처럼 거래소가 섹터별 외국인·기관 순매수를 일괄 공개하지 않습니다. 아래는 대표 섹터 ETF의 가격·거래량 변화로 자금 흐름을 추정하는 참고 지표입니다.")
         us = get_us_sector_proxy()
