@@ -68,6 +68,8 @@ if section == "시장 자금 흐름":
             st.plotly_chart(fig, use_container_width=True)
             st.dataframe(us, use_container_width=True, hide_index=True)
             st.caption("ETF 가격·거래량 기반 프록시이며 실제 펀드 순유입액 또는 투자자별 순매수와 동일하지 않습니다.")
+        else:
+            st.warning("미국 섹터 ETF 데이터를 가져오지 못했습니다. 잠시 후 다시 시도하세요.")
 
 elif section == "관심 종목 분석":
     st.header("관심 종목 분석")

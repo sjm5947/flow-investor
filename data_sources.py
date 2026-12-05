@@ -47,7 +47,6 @@ def _last_business_dates():
     start = end - timedelta(days=12)
     return start.strftime("%Y%m%d"), end.strftime("%Y%m%d")
 
-@lru_cache(maxsize=1)
 def get_kr_sector_flows():
     try:
         from pykrx import stock
@@ -60,6 +59,9 @@ def get_kr_sector_flows():
                 try:
                     df = stock.get_market_trading_value_by_date(start, end, ticker)
                     if df is None or df.empty:
+                        continue
+                    df = df.loc[(df != 0).any(axis=1)]
+                    if df.empty:
                         continue
                     row = df.iloc[-1]
                     cols = list(df.columns)
@@ -81,29 +83,26 @@ def get_kr_sector_flows():
     except Exception:
         return pd.DataFrame()
 
-@lru_cache(maxsize=1)
 def get_kr_market_flow():
     return get_kr_sector_flows()
 
-@lru_cache(maxsize=1)
 def get_us_sector_proxy():
     rows = []
     for sector, ticker in US_ETFS.items():
-        try:
-            h = yf.download(ticker, period="1mo", interval="1d", progress=False, auto_adjust=True)
-            if h is None or h.empty:
-                continue
-            close = h["Close"].dropna()
-            vol = h["Volume"].dropna()
-            if len(close) < 2:
-                continue
-            ret5 = (close.iloc[-1] / close.iloc[max(0, len(close)-6)] - 1) * 100
-            vol5 = vol.tail(5).mean()
-            vol20 = vol.tail(20).mean()
-            rows.append({"섹터":sector, "ETF":ticker, "5일 수익률(%)":round(float(ret5),2),
-                         "최근 5일 평균 거래량":int(vol5), "20일 평균 대비 거래량":round(float(vol5/vol20),2) if vol20 else None})
-        except Exception:
+        h = get_price_history(ticker, "3mo")
+        if h is None or len(h) < 6:
             continue
+        close = h["Close"].dropna()
+        vol = h["Volume"].dropna()
+        if len(close) < 6 or len(vol) < 20:
+            continue
+        vol5, vol20 = float(vol.tail(5).mean()), float(vol.tail(20).mean())
+        rows.append({"섹터": sector, "ETF": ticker,
+                     "기준일": str(close.index[-1].date()),
+                     "1일 수익률(%)": round(float(close.iloc[-1]/close.iloc[-2]-1)*100,2),
+                     "5일 수익률(%)": round(float(close.iloc[-1]/close.iloc[-6]-1)*100,2),
+                     "최근 5일 평균 거래량": int(vol5),
+                     "20일 평균 대비 거래량": round(vol5/vol20,2) if vol20 else None})
     return pd.DataFrame(rows)
 
 def get_price_history(ticker, period="6mo"):
